@@ -153,8 +153,44 @@ def initialize_weights(in_dim, out_dim, scheme='he'):
     b = np.zeros(out_dim)
     return W,b
 
-# Step 6 - make_loss (not yet solved)
-# TODO: implement
+# Step 6 - make_loss
+import numpy as np
+
+def make_loss(kind='cross_entropy'):
+    if kind != 'cross_entropy':
+        raise ValueError("Unsupported loss: " + str(kind))
+
+    def loss_fn(logits, labels):
+        logits = np.asarray(logits, dtype=float)
+        labels = np.asarray(labels, dtype=int)
+
+        batch_size, num_classes = logits.shape
+
+        # 1. Stabilize logits before calculating softmax
+        shifted = logits - np.max(logits, axis=1, keepdims=True)
+
+        # 2. Calculate softmax probabilities
+        exp_scores = np.exp(shifted)
+        probabilities = exp_scores / np.sum(
+            exp_scores, axis=1, keepdims=True
+        )
+
+        # 3. Calculate cross-entropy loss
+        correct_log_probs = (
+            shifted[np.arange(batch_size), labels]
+            - np.log(np.sum(exp_scores, axis=1))
+        )
+
+        loss = -np.mean(correct_log_probs)
+
+        # 4. Calculate gradient of loss with respect to logits
+        d_logits = probabilities.copy()
+        d_logits[np.arange(batch_size), labels] -= 1
+        d_logits /= batch_size
+
+        return float(loss), d_logits
+
+    return loss_fn
 
 # Step 7 - make_sequential (not yet solved)
 # TODO: implement
