@@ -122,8 +122,36 @@ def make_activation(kind='relu'):
       'backward':backward
     }
 
-# Step 5 - initialize_weights (not yet solved)
-# TODO: implement
+# Step 5 - initialize_weights
+import numpy as np
+import random
+def initialize_weights(in_dim, out_dim, scheme='he'):
+    """Return (W, b) for a dense layer.
+
+    Inputs:
+      in_dim: int fan-in
+      out_dim: int fan-out
+      scheme: str initialization family (default 'he')
+
+    Returns:
+      W: np.ndarray shape (in_dim, out_dim), finite, symmetry-breaking,
+         scale stable with depth (fan-in dependent)
+      b: np.ndarray shape (out_dim,), near zero
+    """
+    # TODO: your approach here
+    if in_dim<=0 or out_dim <=0:
+      raise ValueError("in_dim and out_dim must be positive")
+
+    if scheme=='he':
+      std = np.sqrt(2.0/in_dim)
+    elif scheme=='xavier':
+      std = np.sqrt(1.0/in_dim)
+    else:
+      raise ValueError("Unsupported initialization scheme: "+str(scheme))
+
+    W = np.random.randn(in_dim,out_dim)*std
+    b = np.zeros(out_dim)
+    return W,b
 
 # Step 6 - make_loss (not yet solved)
 # TODO: implement
