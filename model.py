@@ -87,39 +87,50 @@ def make_dense(in_dim, out_dim, weight_init_fn):
     }
 
 # Step 4 - make_activation
+import numpy as np
+
+
 def make_activation(kind='relu'):
-    """Create a genuinely nonlinear elementwise activation layer.
+    kind = kind.lower()
 
-    Args:
-        kind: str nonlinearity name. Default 'relu' must implement ReLU
-              (zero negatives, pass non-negatives). Other kinds optional.
+    if kind == 'relu':
+        def forward(x):
+            y = np.maximum(0.0, x)
+            return y, x
 
-    Returns:
-        Layer dict with:
-          forward(x) -> (y, cache)
-            x, y: np.ndarray shape (batch, dim)
-          backward(dout, cache) -> (dx, {})
-            dout, dx: np.ndarray shape (batch, dim)
-            param grad dict is always empty (no learnable params)
+        def backward(dout, cache):
+            x = cache
+            dx = dout * (x > 0)
+            return dx, {}
 
-    Must be elementwise and non-affine; analytic dx must match
-    numerical_gradient / gradient_check.
-    """
-    # TODO: your approach here
-    if kind !='relu':
-      raise ValueError('Unsupported activation'+kind)
-    params = {}
-    def forward(x):
-      y = np.maximum(0,x)
-      cache =x
-      return y,cache
-    def backward(dout,cache):
-      dx = dout*(cache>0)
-      return dx,{}
+    elif kind == 'tanh':
+        def forward(x):
+            y = np.tanh(x)
+            return y, y
+
+        def backward(dout, cache):
+            y = cache
+            dx = dout * (1.0 - y ** 2)
+            return dx, {}
+
+    elif kind == 'sigmoid':
+        def forward(x):
+            # Clip for numerical stability on large negative inputs
+            y = 1.0 / (1.0 + np.exp(-np.clip(x, -500.0, 500.0)))
+            return y, y
+
+        def backward(dout, cache):
+            y = cache
+            dx = dout * y * (1.0 - y)
+            return dx, {}
+
+    else:
+        raise ValueError(f"Unsupported activation: {kind}")
+
     return {
-      'params':params,
-      'forward':forward,
-      'backward':backward
+        "params": {},
+        "forward": forward,
+        "backward": backward,
     }
 
 # Step 5 - initialize_weights
@@ -192,8 +203,52 @@ def make_loss(kind='cross_entropy'):
 
     return loss_fn
 
-# Step 7 - make_sequential (not yet solved)
-# TODO: implement
+# Step 7 - make_sequential
+def make_sequential(layers):
+    """Compose protocol-honoring layers into one sequential model.
+
+    Inputs:
+      layers: list of layer dicts, each with
+        forward(x) -> (y, cache),
+        backward(dout, cache) -> (dx, grads_dict),
+        params: dict of ndarrays (possibly empty).
+
+    Returns a dict with:
+      forward(x) -> (y, caches)
+        y: final activation after applying every layer in order
+        caches: opaque structure needed by backward
+      backward(dout, caches) -> (dx, grads_list)
+        dx: gradient w.r.t. the original input x
+        grads_list: list of length len(layers); grads_list[i] is the
+          grads_dict from layers[i] ({} for param-free layers)
+      params: aggregated live view of all layer params, length len(layers),
+        same order as layers (so in-place updates affect the model)
+    """
+    # TODO: your approach here
+    layers = list(layers)
+    def forward(x):
+      caches =[]
+      y=x
+      for layer in layers:
+        y,cache = layer['forward'](y)
+        caches.append(cache)
+      return y,caches
+    def backward(dout,caches):
+      if len(caches)!=len(layers):
+        raise ValueError(
+          f"Expected {len(layers)} caches, got {len(caches)}."
+        )
+      grad = dout
+      grad_list =[None]*len(layers)
+      for idx in range(len(layers)-1,-1,-1):
+        grad,layer_grads = layers[idx]['backward'](grad,caches[idx])
+        grad_list[idx]=layer_grads
+      return grad,grad_list
+    return {
+      'forward':forward,
+      'backward':backward,
+      'params':[layer["params"] for layer in layers],
+    }
 
 # Step 8 - forward_backward (not yet solved)
 # TODO: implement
