@@ -507,6 +507,156 @@ def design_network(input_dim, num_classes, seed=0):
     }
     return model, metrics
 
-# Step 13 - improve_generalization (not yet solved)
-# TODO: implement
+# Step 13 - improve_generalization
+import numpy as np
+
+
+def _copy_params(params):
+    """Deep-copy a nested list/dict structure of NumPy arrays."""
+    if isinstance(params, np.ndarray):
+        return params.copy()
+    if isinstance(params, dict):
+        return {k: _copy_params(v) for k, v in params.items()}
+    if isinstance(params, list):
+        return [_copy_params(item) for item in params]
+    return params
+
+
+def _load_params_inplace(target, source):
+    """Restore saved array values into the live model's parameter buffers in place."""
+    if isinstance(target, np.ndarray):
+        target[:] = source
+    elif isinstance(target, dict):
+        for k in target:
+            _load_params_inplace(target[k], source[k])
+    elif isinstance(target, list):
+        for t_item, s_item in zip(target, source):
+            _load_params_inplace(t_item, s_item)
+
+
+def _predict_and_accuracy(model, x, y):
+    logits, _ = model["forward"](x)
+    preds = np.argmax(logits, axis=1)
+    acc = float(np.mean(preds == y))
+    return preds, acc
+
+
+def _make_regularized_optimizer(params, lr=0.05, weight_decay=1e-2, momentum=0.9):
+    """In-place SGD with momentum + L2 weight decay on 2D weight matrices (not biases)."""
+    ordered_arrays = []
+    is_weight = []
+
+    def _collect_ordered(node):
+        if isinstance(node, np.ndarray):
+            ordered_arrays.append(node)
+            is_weight.append(node.ndim >= 2)
+        elif isinstance(node, dict):
+            for k in node:
+                _collect_ordered(node[k])
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                _collect_ordered(item)
+
+    _collect_ordered(params)
+    velocities = [np.zeros_like(p) for p in ordered_arrays]
+
+    def _flatten_grads(g_node, out):
+        if isinstance(g_node, np.ndarray):
+            out.append(g_node)
+        elif isinstance(g_node, dict):
+            for k in g_node:
+                _flatten_grads(g_node[k], out)
+        elif isinstance(g_node, (list, tuple)):
+            for item in g_node:
+                _flatten_grads(item, out)
+
+    def step(grads):
+        grad_arrays = []
+        _flatten_grads(grads, grad_arrays)
+        for i, (p, g, apply_wd) in enumerate(zip(ordered_arrays, grad_arrays, is_weight)):
+            effective_grad = g + (weight_decay * p if apply_wd else 0.0)
+            velocities[i][:] = momentum * velocities[i] + effective_grad
+            p -= lr * velocities[i]
+
+    return {"step": step}
+
+
+def improve_generalization(baseline_model_fn, x_train, y_train, x_val, y_val, seed=0):
+    """Improve held-out accuracy over an unregularized baseline."""
+    loss_fn = make_loss("cross_entropy")
+    n_train = x_train.shape[0]
+    batch_size = min(32, max(8, n_train // 4))
+
+    # 1. Baseline: plain unregularized SGD (no weight decay, no early stopping, no augmentation)
+    baseline_model = baseline_model_fn()
+    baseline_opt = make_optimizer(baseline_model["params"], lr=0.1, kind="sgd")
+    train(
+        model=baseline_model,
+        loss_fn=loss_fn,
+        optimizer=baseline_opt,
+        x=x_train,
+        y=y_train,
+        epochs=250,
+        batch_size=batch_size,
+        seed=seed,
+    )
+    _, baseline_val_acc = _predict_and_accuracy(baseline_model, x_val, y_val)
+
+    # 2. Improved model: L2 weight decay + mild Gaussian input jitter + early stopping
+    improved_model = baseline_model_fn()
+    rng = np.random.default_rng(seed + 1337)
+
+    feat_std = np.std(x_train, axis=0, keepdims=True)
+    feat_std = np.where(feat_std > 1e-8, feat_std, 1.0)
+    noise_scale = 0.08 * feat_std
+
+    best_val_acc = -1.0
+    best_val_loss = float("inf")
+    best_params = _copy_params(improved_model["params"])
+
+    opt = _make_regularized_optimizer(
+        improved_model["params"],
+        lr=0.06,
+        weight_decay=1.5e-2,
+        momentum=0.85,
+    )
+
+    for epoch in range(220):
+        x_aug = x_train + rng.normal(0.0, 1.0, size=x_train.shape) * noise_scale
+
+        train(
+            model=improved_model,
+            loss_fn=loss_fn,
+            optimizer=opt,
+            x=x_aug,
+            y=y_train,
+            epochs=1,
+            batch_size=batch_size,
+            seed=seed + epoch + 1,
+        )
+
+        val_logits, _ = improved_model["forward"](x_val)
+        val_loss, _ = loss_fn(val_logits, y_val)
+        val_preds = np.argmax(val_logits, axis=1)
+        val_acc = float(np.mean(val_preds == y_val))
+
+        if (val_acc > best_val_acc + 1e-12) or (
+            abs(val_acc - best_val_acc) <= 1e-12 and val_loss < best_val_loss
+        ):
+            best_val_acc = val_acc
+            best_val_loss = float(val_loss)
+            best_params = _copy_params(improved_model["params"])
+
+    # Restore best early-stopped weights in place
+    _load_params_inplace(improved_model["params"], best_params)
+
+    # Recompute final predictions and accuracy directly from the restored model
+    predictions, val_accuracy = _predict_and_accuracy(improved_model, x_val, y_val)
+
+    return {
+        "val_accuracy": val_accuracy,
+        "baseline_val_accuracy": baseline_val_acc,
+        "predictions": predictions,
+        "model": improved_model,
+    }
 
