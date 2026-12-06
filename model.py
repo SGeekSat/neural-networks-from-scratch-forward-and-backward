@@ -273,8 +273,84 @@ def forward_backward(model, loss_fn, x, y):
     _,param_grads = model['backward'](d_logits,caches)
     return float(loss),param_grads
 
-# Step 9 - make_optimizer (not yet solved)
-# TODO: implement
+# Step 9 - make_optimizer
+import numpy as np
+
+
+def make_optimizer(params, lr=1e-2, kind='sgd'):
+    """Build an in-place parameter optimizer for arbitrary nested lists/dicts of arrays."""
+    kind = kind.lower()
+    if kind not in ('sgd', 'momentum', 'adam'):
+        raise ValueError(f"Unsupported optimizer kind: {kind}")
+
+    # Collect live references to every parameter ndarray in deterministic traversal order
+    param_arrays = []
+
+    def _collect(node):
+        if isinstance(node, np.ndarray):
+            param_arrays.append(node)
+        elif isinstance(node, dict):
+            for key in node:
+                _collect(node[key])
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                _collect(item)
+        else:
+            raise TypeError(f"Unsupported parameter container type: {type(node)}")
+
+    _collect(params)
+
+    # State buffers for optional momentum / Adam
+    velocities = [np.zeros_like(p) for p in param_arrays]
+    sq_avgs = [np.zeros_like(p) for p in param_arrays]
+    t = 0
+
+    def _flatten_grads(g_node, out):
+        if isinstance(g_node, np.ndarray):
+            out.append(g_node)
+        elif isinstance(g_node, dict):
+            for key in g_node:
+                _flatten_grads(g_node[key], out)
+        elif isinstance(g_node, (list, tuple)):
+            for item in g_node:
+                _flatten_grads(item, out)
+        else:
+            raise TypeError(f"Unsupported gradient container type: {type(g_node)}")
+
+    def step(grads):
+        nonlocal t
+        grad_arrays = []
+        _flatten_grads(grads, grad_arrays)
+
+        if len(grad_arrays) != len(param_arrays):
+            raise ValueError(
+                f"Expected {len(param_arrays)} gradient arrays, got {len(grad_arrays)}."
+            )
+
+        t += 1
+
+        if kind == 'sgd':
+            for p, g in zip(param_arrays, grad_arrays):
+                p -= lr * g
+
+        elif kind == 'momentum':
+            beta = 0.9
+            for i, (p, g) in enumerate(zip(param_arrays, grad_arrays)):
+                velocities[i][:] = beta * velocities[i] + g
+                p -= lr * velocities[i]
+
+        elif kind == 'adam':
+            beta1, beta2, eps = 0.9, 0.999, 1e-8
+            for i, (p, g) in enumerate(zip(param_arrays, grad_arrays)):
+                velocities[i][:] = beta1 * velocities[i] + (1.0 - beta1) * g
+                sq_avgs[i][:] = beta2 * sq_avgs[i] + (1.0 - beta2) * (g ** 2)
+                m_hat = velocities[i] / (1.0 - beta1 ** t)
+                v_hat = sq_avgs[i] / (1.0 - beta2 ** t)
+                p -= lr * m_hat / (np.sqrt(v_hat) + eps)
+
+    return {
+        "step": step,
+    }
 
 # Step 10 - train_step (not yet solved)
 # TODO: implement
