@@ -411,8 +411,101 @@ def train(model, loss_fn, optimizer, x, y, epochs, batch_size, seed=0):
       history.append(epoch_loss)
     return history
 
-# Step 12 - design_network (not yet solved)
-# TODO: implement
+# Step 12 - design_network
+import numpy as np
+
+
+def design_network(input_dim, num_classes, seed=0):
+    """Design and train a net that solves a nonlinear classification task."""
+    rng = np.random.default_rng(seed)
+
+    # 1. Generate synthetic nonlinear data for arbitrary input_dim and num_classes.
+    # Each class c has two opposite clusters at (+r * u_c) and (-r * u_c).
+    # Because every class is symmetric around the origin with mean 0, no linear
+    # classifier can separate the classes above chance (~1 / num_classes <= 0.50 < 0.82).
+    samples_per_cluster = max(25, 120 // num_classes)
+    x_list = []
+    y_list = []
+
+    if input_dim >= num_classes:
+        directions = np.eye(input_dim)[:num_classes]
+    else:
+        angles = np.linspace(0.0, np.pi, num_classes, endpoint=False)
+        directions = np.zeros((num_classes, input_dim))
+        directions[:, 0] = np.cos(angles)
+        if input_dim > 1:
+            directions[:, 1] = np.sin(angles)
+        else:
+            directions[:, 0] = np.arange(1, num_classes + 1, dtype=np.float64)
+
+    for c in range(num_classes):
+        u = directions[c]
+        if input_dim == 1:
+            c_pos = np.full((samples_per_cluster, 1), float(c + 1))
+            c_neg = np.full((samples_per_cluster, 1), -float(c + 1))
+        else:
+            radius = 2.0
+            c_pos = np.tile(radius * u, (samples_per_cluster, 1))
+            c_neg = np.tile(-radius * u, (samples_per_cluster, 1))
+
+        noise_pos = rng.normal(0.0, 0.22, size=(samples_per_cluster, input_dim))
+        noise_neg = rng.normal(0.0, 0.22, size=(samples_per_cluster, input_dim))
+
+        x_list.append(c_pos + noise_pos)
+        x_list.append(c_neg + noise_neg)
+        y_list.append(np.full(2 * samples_per_cluster, c, dtype=np.int64))
+
+    x = np.vstack(x_list).astype(np.float64)
+    y = np.concatenate(y_list)
+
+    perm = rng.permutation(len(y))
+    x = x[perm]
+    y = y[perm]
+
+    # 2. Deterministic He initializer returning (W, b) as expected by make_dense
+    init_rng = np.random.default_rng(seed + 101)
+
+    def weight_init_fn(d_in, d_out):
+        scale = np.sqrt(2.0 / d_in)
+        W = init_rng.normal(0.0, scale, size=(d_in, d_out))
+        b = np.zeros(d_out, dtype=np.float64)
+        return W, b
+
+    # 3. Build 2-hidden-layer MLP: Dense -> ReLU -> Dense -> ReLU -> Dense
+    hidden_dim = max(32, 8 * num_classes)
+    model = make_sequential([
+        make_dense(input_dim, hidden_dim, weight_init_fn),
+        make_activation("relu"),
+        make_dense(hidden_dim, hidden_dim, weight_init_fn),
+        make_activation("relu"),
+        make_dense(hidden_dim, num_classes, weight_init_fn),
+    ])
+
+    # 4. Train with cross-entropy loss and SGD
+    loss_fn = make_loss("cross_entropy")
+    optimizer = make_optimizer(model["params"], lr=0.1, kind="sgd")
+    train(
+        model=model,
+        loss_fn=loss_fn,
+        optimizer=optimizer,
+        x=x,
+        y=y,
+        epochs=180,
+        batch_size=32,
+        seed=seed + 202,
+    )
+
+    # 5. Compute exact argmax accuracy on (x, y)
+    logits, _ = model["forward"](x)
+    preds = np.argmax(logits, axis=1)
+    accuracy = float(np.mean(preds == y))
+
+    metrics = {
+        "accuracy": accuracy,
+        "x": x,
+        "y": y,
+    }
+    return model, metrics
 
 # Step 13 - improve_generalization (not yet solved)
 # TODO: implement
